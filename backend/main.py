@@ -3,21 +3,21 @@ main.py — H²OS FastAPI Application Entry Point
 """
 
 import logging
+import sys
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi import Limiter
 from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 
-from config import HOST, PORT, RELOAD, LOG_LEVEL
+from config import APP_ENV, CORS_ORIGINS, HOST, PORT, RELOAD, LOG_LEVEL
 from routes import core, extended, auth, export
-from middleware.csrf import CSRFProtection
+from services import core_services
 
 # ── Logging setup ─────────────────────────────────────────────────────────────
-import sys
-import io
 
 # Force UTF-8 for standard output if possible
 if hasattr(sys.stdout, 'reconfigure'):
@@ -61,26 +61,16 @@ async def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded):
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 # NOTE: allow_credentials=True cannot be combined with allow_origins=["*"].
-# We list every localhost origin that frontend might use instead.
-ALLOWED_ORIGINS = [
-    "http://localhost:3456",
-    "http://127.0.0.1:3456",
-    "http://localhost:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:5500",
-    "http://localhost:8080",
-]
-
+# Configured via CORS_ORIGINS in backend/.env (see .env.example).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # ── Rate Limiting Middleware ─────────────────────────────────────────────────
-from slowapi.middleware import SlowAPIMiddleware
 app.add_middleware(SlowAPIMiddleware)
 
 # ── Request logging middleware ────────────────────────────────────────────────
@@ -118,11 +108,12 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def global_exception_handler(request: Request, exc: Exception):
     """Catch-all — returns structured 500 with error message."""
     log.error(f"500 Internal Server Error: {exc}", exc_info=True)
+    detail = str(exc) if APP_ENV == "development" else "An unexpected error occurred."
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
             "error":       "Internal server error",
-            "detail":      str(exc),
+            "detail":      detail,
             "status_code": 500,
         },
     )
@@ -168,12 +159,8 @@ def root():
 
 
 # ── Test utility ──────────────────────────────────────────────────────────────
-# Used by test_integration.py to guarantee a clean slate on every run.
+# Used by integration tests to guarantee a clean slate on every run.
 # Guard with APP_ENV check to prevent accidental use in production.
-from config import APP_ENV
-from services import core_services as _ne
-from services import core_services as _he
-
 @app.post("/test/reset", tags=["Test"], include_in_schema=APP_ENV == "development")
 def test_reset():
     """Wipe all in-memory/DB state — meals, habits, water, sleep."""
@@ -182,10 +169,10 @@ def test_reset():
             status_code=status.HTTP_403_FORBIDDEN,
             content={"error": "Not available in production", "status_code": 403},
         )
-    _ne.reset_meals()
-    _he.reset_state()
+    core_services.reset_meals()
+    core_services.reset_state()
     log.debug("[POST /test/reset] State cleared")
-    return {"reset": True, "meals": 0, "habits": len(_he.get_all_habits())}
+    return {"reset": True, "meals": 0, "habits": len(core_services.get_all_habits())}
 
 
 if __name__ == "__main__":

@@ -9,6 +9,7 @@ __pycache__/
 dist/
 build/
 .eggs/
+.pytest_cache/
 
 # Environment
 .env
@@ -20,7 +21,9 @@ build/
 *.tar.gz
 
 # Database
-# vyra.db
+*.db
+*.sqlite
+*.sqlite3
 
 # IDE & Editor
 .vscode/
